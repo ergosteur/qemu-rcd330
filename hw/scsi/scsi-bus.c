@@ -1242,6 +1242,14 @@ static int scsi_req_xfer(SCSICommand *cmd, SCSIDevice *dev, uint8_t *buf)
         cmd->xfer = buf[4] | (buf[3] << 8);
         break;
     case READ_CD:
+        cmd->xfer = buf[8] | (buf[7] << 8) | (buf[6] << 16);
+        if (dev->type == TYPE_ROM) {
+            /* that is a number of sectors; bytes depend on the parts asked for */
+            int parts = buf[9] & 0xf8, sub = buf[10] & 7;
+            cmd->xfer *= (parts == 0x10 ? 2048 : 2352)
+                         + (sub == 1 || sub == 4 ? 96 : sub == 2 ? 16 : 0);
+        }
+        break;
     case READ_BUFFER:
     case WRITE_BUFFER:
     case SEND_CUE_SHEET:
