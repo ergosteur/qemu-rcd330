@@ -1072,6 +1072,8 @@ static void vip_bridge_send_can_mfa(Rcd330VipState *s, uint16_t spd, uint16_t co
     vip_bridge_send_can_rx(s, mfa_id, mfa2, sizeof(mfa2));
 }
 
+static void vip_ipcl_trace(const char *dir, const uint8_t *msg, uint16_t mlen);
+static void vip_bridge_trace(Rcd330VipState *s, const char *what, int arg);
 static void vip_bridge_push_coding(Rcd330VipState *s, bool live);
 static void vip_bridge_push_engmode(Rcd330VipState *s);
 
@@ -1328,6 +1330,7 @@ static void vip_bridge_watchdog_cb(void *opaque)
 {
     Rcd330VipState *s = RCD330_VIP(opaque);
 
+    vip_bridge_trace(s, "watchdog", 0);
     if (s->bridge_state != BRIDGE_ST_IDLE) {
         qemu_log_mask(LOG_GUEST_ERROR, "rcd330-vip: SPI timeout in state %d\n",
                       s->bridge_state);
@@ -1499,6 +1502,7 @@ static void vip_bridge_snoop_host_tx(Rcd330VipState *s,
 static void vip_bridge_handle_spi_resp(Rcd330VipState *s,
                                        const uint8_t *payload, uint16_t plen)
 {
+    vip_bridge_trace(s, "resp", plen);
     if (s->bridge_timer) {
         timer_del(s->bridge_timer);
     }
@@ -1526,6 +1530,7 @@ static void vip_bridge_handle_spi_resp(Rcd330VipState *s,
                     if (mlen < 4 || off + mlen > vlen - 2) {
                         break;
                     }
+                    vip_ipcl_trace("<", payload + off, mlen);
                     if (s->tuner_trace && payload[off + 2] == 0x05 &&
                         payload[off + 3] == 0x00 && mlen > 4) {
                         vip_notify_hex_evt(s, "EVT TUNER ",
@@ -1633,6 +1638,7 @@ static void vip_bridge_feed_bytes(Rcd330VipState *s, const uint8_t *buf,
                 if (plen >= 1) {
                     bool low = (payload[0] == 0);
                     s->bridge_srq_low = low;
+                    vip_bridge_trace(s, "srq", payload[0]);
                     if (low) {
                         if (s->bridge_state == BRIDGE_ST_IDLE) {
                             vip_bridge_start_data(s);
@@ -1727,6 +1733,36 @@ static void vip_bridge_event(void *opaque, QEMUChrEvent event)
     }
 }
 
+/* Debug aid: RCD330_IPCL_TRACE=1 in the environment logs every IPCL message crossing
+ * the RH850 bridge to stderr ("IPCL > grp:sub hex" host->VIP, "IPCL < ..." VIP->host). */
+static void vip_ipcl_trace(const char *dir, const uint8_t *msg, uint16_t mlen)
+{
+    static int on = -1;
+    if (on < 0) {
+        on = getenv("RCD330_IPCL_TRACE") ? 1 : 0;
+    }
+    if (on && mlen >= 4) {
+        fprintf(stderr, "IPCL %s %02x:%02x (%u)", dir, msg[2], msg[3], (unsigned)(mlen - 4));
+        for (uint16_t i = 4; i < mlen && i < 44; i++) {
+            fprintf(stderr, " %02x", msg[i]);
+        }
+        fprintf(stderr, "%s [%lld ms]\n", mlen > 44 ? " .." : "",
+                (long long)qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL));
+    }
+}
+
+static void vip_bridge_trace(Rcd330VipState *s, const char *what, int arg)
+{
+    static int on = -1;
+    if (on < 0) {
+        on = getenv("RCD330_IPCL_TRACE") ? 1 : 0;
+    }
+    if (on) {
+        fprintf(stderr, "BR %s %d st=%d srq_low=%d txq=%d [%lld ms]\n", what, arg,
+                (int)s->bridge_state, (int)s->bridge_srq_low, (int)s->bridge_tx_count,
+                (long long)qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL));
+    }
+}
 static void vip_bridge_snoop_host_tx(Rcd330VipState *s,
                                      const uint8_t *body, uint16_t body_len)
 {
@@ -1739,6 +1775,7 @@ static void vip_bridge_snoop_host_tx(Rcd330VipState *s,
         if (mlen < 4 || off + mlen > body_len) {
             break;
         }
+        vip_ipcl_trace(">", body + off, mlen);
         if (mlen >= 5) {
             uint8_t grp = body[off + 2];
             uint8_t sub = body[off + 3];
