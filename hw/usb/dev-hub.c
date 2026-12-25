@@ -140,6 +140,40 @@ static const USBDescDevice desc_device_hub = {
     },
 };
 
+/* a high-speed face of the same hub, so that it can sit on a port without a companion
+ * controller (the RCD330 machine); no transaction translator is emulated, so only
+ * high-speed devices work behind it */
+static const USBDescIface desc_iface_hub_high = {
+    .bInterfaceNumber              = 0,
+    .bNumEndpoints                 = 1,
+    .bInterfaceClass               = USB_CLASS_HUB,
+    .eps = (USBDescEndpoint[]) {
+        {
+            .bEndpointAddress      = USB_DIR_IN | 0x01,
+            .bmAttributes          = USB_ENDPOINT_XFER_INT,
+            .wMaxPacketSize        = 1 + DIV_ROUND_UP(MAX_PORTS, 8),
+            .bInterval             = 12,
+        },
+    }
+};
+
+static const USBDescDevice desc_device_hub_high = {
+    .bcdUSB                        = 0x0200,
+    .bDeviceClass                  = USB_CLASS_HUB,
+    .bMaxPacketSize0               = 64,
+    .bNumConfigurations            = 1,
+    .confs = (USBDescConfig[]) {
+        {
+            .bNumInterfaces        = 1,
+            .bConfigurationValue   = 1,
+            .bmAttributes          = USB_CFG_ATT_ONE | USB_CFG_ATT_SELFPOWER |
+                                     USB_CFG_ATT_WAKEUP,
+            .nif = 1,
+            .ifs = &desc_iface_hub_high,
+        },
+    },
+};
+
 static const USBDesc desc_hub = {
     .id = {
         .idVendor          = 0x0409,
@@ -150,6 +184,7 @@ static const USBDesc desc_hub = {
         .iSerialNumber     = STR_SERIALNUMBER,
     },
     .full = &desc_device_hub,
+    .high = &desc_device_hub_high,
     .str  = desc_strings,
 };
 
@@ -205,6 +240,11 @@ static bool usb_hub_port_update(USBHubPort *port)
             usb_hub_port_set(port, PORT_STAT_LOW_SPEED);
         } else {
             usb_hub_port_clear(port, PORT_STAT_LOW_SPEED);
+        }
+        if (port->port.dev->speed == USB_SPEED_HIGH) {
+            usb_hub_port_set(port, PORT_STAT_HIGH_SPEED);
+        } else {
+            usb_hub_port_clear(port, PORT_STAT_HIGH_SPEED);
         }
     }
     return notify;
@@ -614,7 +654,8 @@ static void usb_hub_realize(USBDevice *dev, Error **errp)
         port = &s->ports[i];
         usb_register_port(usb_bus_from_device(dev),
                           &port->port, s, i, &usb_hub_port_ops,
-                          USB_SPEED_MASK_LOW | USB_SPEED_MASK_FULL);
+                          USB_SPEED_MASK_LOW | USB_SPEED_MASK_FULL |
+                          USB_SPEED_MASK_HIGH);
         usb_port_location(&port->port, dev->port, i+1);
     }
     usb_hub_handle_reset(dev);
