@@ -30,6 +30,13 @@ OBJECT_DECLARE_SIMPLE_TYPE(IMX6IPUState, IMX6_IPU)
 #define IPU_IDMAC_BASE          0x00208000
 #define IPU_DP_BASE             0x00218000
 #define IPU_CPMEM_BASE          0x00300000
+/*
+ * Shadow (SRM) copy of the DP registers. The Freescale 3.0.35 driver maps its dp_reg here
+ * and never writes the DP block itself: the hardware takes the shadow over at the next
+ * frame once IPU_SRM_PRI2 asks for it.
+ */
+#define IPU_SRM_BASE            0x00340000
+#define IPU_SRM_DP_SIZE         0x100
 
 #define IPU_INT_CTRL_1          (IPU_CM_BASE + 0x003C)
 #define IPU_INT_CTRL_15         (IPU_CM_BASE + 0x0074)
@@ -184,6 +191,15 @@ static void imx6_ipu_write(void *opaque, hwaddr offset, uint64_t value,
     }
 
     s->regs[idx] = (uint32_t)value;
+    if (offset >= IPU_SRM_BASE && offset < IPU_SRM_BASE + IPU_SRM_DP_SIZE) {
+        /*
+         * As with IPU_SRM_PRI2 above, the shadow update is taken as complete at once:
+         * without it DP_COM_CONF_SYNC stays 0 and the foreground plane (/dev/fb1) is
+         * never composited.
+         */
+        s->regs[(IPU_DP_BASE + (offset - IPU_SRM_BASE)) >> 2] = (uint32_t)value;
+        return;
+    }
     if (offset >= IPU_INT_CTRL_1 && offset <= IPU_INT_CTRL_15) {
         imx6_ipu_update_irq(s);
         if (value && !timer_pending(s->vsync_timer)) {
